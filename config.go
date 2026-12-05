@@ -5,6 +5,7 @@ import (
 )
 
 type Config struct {
+	IP             string
 	Port           int
 	Addr           string
 	Secure         *Secure

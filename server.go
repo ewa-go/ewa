@@ -172,7 +172,7 @@ func (s *Server) Start() (err error) {
 	//Флаг старта
 	s.IsStarted = true
 	// Получение адреса
-	addr := fmt.Sprintf(":%d", s.Config.Port)
+	addr := fmt.Sprintf("%s:%d", s.Config.IP, s.Config.Port)
 	// Установка порта в swagger
 	s.Swagger.setPort(addr)
 	// Если флаг для безопасности true, то запускаем механизм с TLS
