@@ -11,6 +11,16 @@ type Identity struct {
 	AuthName  string                 `json:"auth_name"`
 	Datetime  time.Time              `json:"datetime"`
 	Variables map[string]interface{} `json:"variables"`
+	Context   any                    `json:"context,omitempty"`
+}
+
+// GetContext Возвращает Identity.Context, приведённый к типу T
+func GetContext[T any](i *Identity) (v T, ok bool) {
+	if i == nil {
+		return
+	}
+	v, ok = i.Context.(T)
+	return
 }
 
 func (i *Identity) GetVariable(name string) interface{} {
