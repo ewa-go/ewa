@@ -57,20 +57,29 @@ type Definition struct {
 
 type UnauthorizedHandler func(err error) bool
 
-// AuthContextHandler Необязательный обработчик. Вызывается после успешной авторизации,
-// результат сохраняется в Identity.Context
-type AuthContextHandler func(c *Context, identity *Identity) (context any, err error)
+// Обработчики IdentityHandler - альтернатива Handler. Принимают те же данные, что и Handler,
+// но сами формируют Identity (включая Username, Variables и Context).
+// Если IdentityHandler задан, Handler не вызывается.
+type (
+	BasicIdentityHandler       func(c *Context, user string, pass string) (*Identity, error)
+	ApiKeyIdentityHandler      func(c *Context, token string) (*Identity, error)
+	BearerTokenIdentityHandler func(c *Context, token string, isJWT bool) (*Identity, error)
+	OAuth2IdentityHandler      func(c *Context, token string) (*Identity, error)
+	KerberosIdentityHandler    func(c *Context, token string) (*Identity, error)
+)
 
-func fillContext(h AuthContextHandler, c *Context, identity *Identity) error {
-	if h == nil {
-		return nil
+// complete Проверяет Identity, полученный из IdentityHandler, и заполняет AuthName и Datetime
+func complete(identity *Identity, authName string) (*Identity, error) {
+	if identity == nil {
+		return nil, fmt.Errorf("[%s] context handler returned empty identity", authName)
 	}
-	ctx, err := h(c, identity)
-	if err != nil {
-		return err
+	if identity.AuthName == "" {
+		identity.AuthName = authName
 	}
-	identity.Context = ctx
-	return nil
+	if identity.Datetime.IsZero() {
+		identity.Datetime = time.Now()
+	}
+	return identity, nil
 }
 
 type IAuthorization interface {
@@ -160,9 +169,9 @@ func (a Authorization) ByHeader(header string) IAuthorization {
 
 // Basic авторизация
 type Basic struct {
-	header         string
-	Handler        BasicAuthHandler
-	ContextHandler AuthContextHandler
+	header          string
+	Handler         BasicAuthHandler
+	IdentityHandler BasicIdentityHandler // альтернатива Handler
 }
 
 type BasicAuthHandler func(c *Context, user string, pass string) error
@@ -205,6 +214,13 @@ func (b *Basic) Do(c *Context) (*Identity, error) {
 		return nil, err
 	}
 
+	if b.IdentityHandler != nil {
+		identity, err := b.IdentityHandler(c, username, password)
+		if err != nil {
+			return nil, err
+		}
+		return complete(identity, BasicAuth)
+	}
 	if b.Handler == nil {
 		return nil, fmt.Errorf("[%s] handler not initialized]", BasicAuth)
 	}
@@ -213,16 +229,11 @@ func (b *Basic) Do(c *Context) (*Identity, error) {
 		return nil, err
 	}
 
-	identity := &Identity{
+	return &Identity{
 		Username: username,
 		AuthName: BasicAuth,
 		Datetime: time.Now(),
-	}
-	if err = fillContext(b.ContextHandler, c, identity); err != nil {
-		return nil, err
-	}
-
-	return identity, nil
+	}, nil
 }
 
 func (b *Basic) Definition() Definition {
@@ -234,11 +245,11 @@ func (b *Basic) Definition() Definition {
 
 // ApiKey авторизация
 type ApiKey struct {
-	KeyName        string
-	Param          string
-	value          string
-	Handler        ApiKeyAuthHandler
-	ContextHandler AuthContextHandler
+	KeyName         string
+	Param           string
+	value           string
+	Handler         ApiKeyAuthHandler
+	IdentityHandler ApiKeyIdentityHandler // альтернатива Handler
 }
 
 type ApiKeyAuthHandler func(c *Context, token string) (username string, err error)
@@ -258,26 +269,27 @@ func (a *ApiKey) Do(c *Context) (identity *Identity, err error) {
 		return nil, errors.New(fmt.Sprintf("Not found token by [%s]", a.Param))
 	}
 
-	username := ""
-	if a.Handler != nil {
-		username, err = a.Handler(c, a.value)
+	if a.IdentityHandler != nil {
+		identity, err = a.IdentityHandler(c, a.value)
 		if err != nil {
 			return nil, err
 		}
-	} else {
-		return nil, fmt.Errorf("[%s] handler not initialized]", ApiKeyAuth)
+		return complete(identity, ApiKeyAuth)
 	}
 
-	identity = &Identity{
-		Username: username,
-		AuthName: ApiKeyAuth,
-		Datetime: time.Now(),
+	if a.Handler == nil {
+		return nil, fmt.Errorf("[%s] handler not initialized]", ApiKeyAuth)
 	}
-	if err = fillContext(a.ContextHandler, c, identity); err != nil {
+	username, err := a.Handler(c, a.value)
+	if err != nil {
 		return nil, err
 	}
 
-	return
+	return &Identity{
+		Username: username,
+		AuthName: ApiKeyAuth,
+		Datetime: time.Now(),
+	}, nil
 }
 
 func (a *ApiKey) Definition() Definition {
@@ -339,9 +351,9 @@ func (d *Digest) SetHeader(header string) *Digest {
 
 // BearerToken авторизация
 type BearerToken struct {
-	Param          string
-	Handler        BearerTokenHandler
-	ContextHandler AuthContextHandler
+	Param           string
+	Handler         BearerTokenHandler
+	IdentityHandler BearerTokenIdentityHandler // альтернатива Handler
 
 	value string
 }
@@ -363,26 +375,27 @@ func (b *BearerToken) Do(c *Context) (identity *Identity, err error) {
 		return nil, errors.New("invalid token")
 	}
 
-	var username string
-	if b.Handler != nil {
-		username, err = b.Handler(c, token, jwt)
+	if b.IdentityHandler != nil {
+		identity, err = b.IdentityHandler(c, token, jwt)
 		if err != nil {
 			return nil, err
 		}
-	} else {
-		return nil, fmt.Errorf("[%s] handler not initialized]", BearerTokenAuth)
+		return complete(identity, BearerTokenAuth)
 	}
 
-	identity = &Identity{
-		Username: username,
-		AuthName: BearerTokenAuth,
-		Datetime: time.Now(),
+	if b.Handler == nil {
+		return nil, fmt.Errorf("[%s] handler not initialized]", BearerTokenAuth)
 	}
-	if err = fillContext(b.ContextHandler, c, identity); err != nil {
+	username, err := b.Handler(c, token, jwt)
+	if err != nil {
 		return nil, err
 	}
 
-	return
+	return &Identity{
+		Username: username,
+		AuthName: BearerTokenAuth,
+		Datetime: time.Now(),
+	}, nil
 }
 
 func (b *BearerToken) Definition() Definition {
@@ -427,12 +440,11 @@ func (OAuth1) Definition() Definition {
 
 // OAuth2 авторизация
 type OAuth2 struct {
-	HeaderPrefix string
-	Param        string
-	Flow         Flow
-	Handler      OAuth2AuthHandler
-	// ContextHandler необязательный. Результат сохраняется в Identity.Context
-	ContextHandler AuthContextHandler
+	HeaderPrefix    string
+	Param           string
+	Flow            Flow
+	Handler         OAuth2AuthHandler
+	IdentityHandler OAuth2IdentityHandler // альтернатива Handler
 
 	value string
 }
@@ -466,26 +478,27 @@ func (o *OAuth2) Do(c *Context) (identity *Identity, err error) {
 		return nil, errors.New(fmt.Sprintf("Not found token by [%s]", o.Param))
 	}
 
-	username := ""
-	if o.Handler != nil {
-		username, err = o.Handler(c, o.value)
+	if o.IdentityHandler != nil {
+		identity, err = o.IdentityHandler(c, o.value)
 		if err != nil {
 			return nil, err
 		}
-	} else {
-		return nil, fmt.Errorf("[%s] handler not initialized]", OAuth2Auth)
+		return complete(identity, OAuth2Auth)
 	}
 
-	identity = &Identity{
-		Username: username,
-		AuthName: OAuth2Auth,
-		Datetime: time.Now(),
+	if o.Handler == nil {
+		return nil, fmt.Errorf("[%s] handler not initialized]", OAuth2Auth)
 	}
-	if err = fillContext(o.ContextHandler, c, identity); err != nil {
+	username, err := o.Handler(c, o.value)
+	if err != nil {
 		return nil, err
 	}
 
-	return
+	return &Identity{
+		Username: username,
+		AuthName: OAuth2Auth,
+		Datetime: time.Now(),
+	}, nil
 }
 
 func (o *OAuth2) Definition() (d Definition) {
@@ -516,9 +529,9 @@ func (o *OAuth2) parse() (token string, ok bool) {
 
 // Kerberos Метод авторизации
 type Kerberos struct {
-	header         string
-	Handler        KerberosTokenHandler
-	ContextHandler AuthContextHandler
+	header          string
+	Handler         KerberosTokenHandler
+	IdentityHandler KerberosIdentityHandler // альтернатива Handler
 }
 
 type KerberosTokenHandler func(c *Context, token string) (username string, err error)
@@ -538,26 +551,27 @@ func (b *Kerberos) Do(c *Context) (identity *Identity, err error) {
 		return nil, errors.New("Negotiate")
 	}
 
-	var username string
-	if b.Handler != nil {
-		username, err = b.Handler(c, token)
+	if b.IdentityHandler != nil {
+		identity, err = b.IdentityHandler(c, token)
 		if err != nil {
 			return nil, err
 		}
-	} else {
-		return nil, fmt.Errorf("[%s] handler not initialized]", KerberosAuth)
+		return complete(identity, KerberosAuth)
 	}
 
-	identity = &Identity{
-		Username: username,
-		AuthName: KerberosAuth,
-		Datetime: time.Now(),
+	if b.Handler == nil {
+		return nil, fmt.Errorf("[%s] handler not initialized]", KerberosAuth)
 	}
-	if err = fillContext(b.ContextHandler, c, identity); err != nil {
+	username, err := b.Handler(c, token)
+	if err != nil {
 		return nil, err
 	}
 
-	return
+	return &Identity{
+		Username: username,
+		AuthName: KerberosAuth,
+		Datetime: time.Now(),
+	}, nil
 }
 
 func (b *Kerberos) Definition() Definition {

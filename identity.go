@@ -14,6 +14,12 @@ type Identity struct {
 	Context   any                    `json:"context,omitempty"`
 }
 
+func NewIdentity(username string) *Identity {
+	return &Identity{
+		Username: username,
+	}
+}
+
 // GetContext Возвращает Identity.Context, приведённый к типу T
 func GetContext[T any](i *Identity) (v T, ok bool) {
 	if i == nil {

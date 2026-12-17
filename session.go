@@ -1,6 +1,7 @@
 package ewa
 
 import (
+	"errors"
 	"time"
 
 	"github.com/ewa-go/ewa/consts"
@@ -14,8 +15,8 @@ type Session struct {
 	AllRoutes      bool
 	Expires        time.Duration
 	SessionHandler SessionHandler
-	// ContextHandler необязательный. Результат сохраняется в Identity.Context
-	ContextHandler       SessionContextHandler
+	// IdentityHandler альтернатива SessionHandler: сам формирует Identity
+	IdentityHandler      SessionIdentityHandler
 	DeleteSessionHandler DeleteSessionHandler
 	GenSessionIdHandler  GenSessionIdHandler
 	KeyName              string
@@ -23,7 +24,7 @@ type Session struct {
 }
 
 type SessionHandler func(c *Context, value string) (user string, err error)
-type SessionContextHandler func(c *Context, value string) (context any, err error)
+type SessionIdentityHandler func(c *Context, value string) (*Identity, error)
 type GenSessionIdHandler func() string
 
 // DeleteSessionHandler Возвращаемый флаг означает переход на страницу входа.
@@ -79,21 +80,25 @@ func (s *Session) delete(id string) {
 // Check Проверяем куки и извлекаем по ключу id по которому в бд/файле/памяти находим запись
 func (s *Session) Check(c *Context, value string) (*Identity, error) {
 
+	if s.IdentityHandler != nil {
+		identity, err := s.IdentityHandler(c, value)
+		if err != nil {
+			return nil, err
+		}
+		return complete(identity, "Session")
+	}
+	if s.SessionHandler == nil {
+		return nil, errors.New("[Session] handler not initialized")
+	}
+
 	user, err := s.SessionHandler(c, value)
 	if err != nil {
 		return nil, err
 	}
-	identity := &Identity{
+
+	return &Identity{
 		Username: user,
 		AuthName: "Session",
-	}
-	if s.ContextHandler != nil {
-		identity.Context, err = s.ContextHandler(c, value)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return identity, nil
+	}, nil
 
 }
