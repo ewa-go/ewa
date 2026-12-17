@@ -57,6 +57,22 @@ type Definition struct {
 
 type UnauthorizedHandler func(err error) bool
 
+// AuthContextHandler Необязательный обработчик. Вызывается после успешной авторизации,
+// результат сохраняется в Identity.Context
+type AuthContextHandler func(c *Context, identity *Identity) (context any, err error)
+
+func fillContext(h AuthContextHandler, c *Context, identity *Identity) error {
+	if h == nil {
+		return nil
+	}
+	ctx, err := h(c, identity)
+	if err != nil {
+		return err
+	}
+	identity.Context = ctx
+	return nil
+}
+
 type IAuthorization interface {
 	Do(c *Context) (*Identity, error)
 	Definition() Definition
@@ -144,8 +160,9 @@ func (a Authorization) ByHeader(header string) IAuthorization {
 
 // Basic авторизация
 type Basic struct {
-	header  string
-	Handler BasicAuthHandler
+	header         string
+	Handler        BasicAuthHandler
+	ContextHandler AuthContextHandler
 }
 
 type BasicAuthHandler func(c *Context, user string, pass string) error
@@ -201,6 +218,9 @@ func (b *Basic) Do(c *Context) (*Identity, error) {
 		AuthName: BasicAuth,
 		Datetime: time.Now(),
 	}
+	if err = fillContext(b.ContextHandler, c, identity); err != nil {
+		return nil, err
+	}
 
 	return identity, nil
 }
@@ -214,10 +234,11 @@ func (b *Basic) Definition() Definition {
 
 // ApiKey авторизация
 type ApiKey struct {
-	KeyName string
-	Param   string
-	value   string
-	Handler ApiKeyAuthHandler
+	KeyName        string
+	Param          string
+	value          string
+	Handler        ApiKeyAuthHandler
+	ContextHandler AuthContextHandler
 }
 
 type ApiKeyAuthHandler func(c *Context, token string) (username string, err error)
@@ -251,6 +272,9 @@ func (a *ApiKey) Do(c *Context) (identity *Identity, err error) {
 		Username: username,
 		AuthName: ApiKeyAuth,
 		Datetime: time.Now(),
+	}
+	if err = fillContext(a.ContextHandler, c, identity); err != nil {
+		return nil, err
 	}
 
 	return
@@ -315,8 +339,9 @@ func (d *Digest) SetHeader(header string) *Digest {
 
 // BearerToken авторизация
 type BearerToken struct {
-	Param   string
-	Handler BearerTokenHandler
+	Param          string
+	Handler        BearerTokenHandler
+	ContextHandler AuthContextHandler
 
 	value string
 }
@@ -352,6 +377,9 @@ func (b *BearerToken) Do(c *Context) (identity *Identity, err error) {
 		Username: username,
 		AuthName: BearerTokenAuth,
 		Datetime: time.Now(),
+	}
+	if err = fillContext(b.ContextHandler, c, identity); err != nil {
+		return nil, err
 	}
 
 	return
@@ -403,6 +431,8 @@ type OAuth2 struct {
 	Param        string
 	Flow         Flow
 	Handler      OAuth2AuthHandler
+	// ContextHandler необязательный. Результат сохраняется в Identity.Context
+	ContextHandler AuthContextHandler
 
 	value string
 }
@@ -451,6 +481,9 @@ func (o *OAuth2) Do(c *Context) (identity *Identity, err error) {
 		AuthName: OAuth2Auth,
 		Datetime: time.Now(),
 	}
+	if err = fillContext(o.ContextHandler, c, identity); err != nil {
+		return nil, err
+	}
 
 	return
 }
@@ -483,8 +516,9 @@ func (o *OAuth2) parse() (token string, ok bool) {
 
 // Kerberos Метод авторизации
 type Kerberos struct {
-	header  string
-	Handler KerberosTokenHandler
+	header         string
+	Handler        KerberosTokenHandler
+	ContextHandler AuthContextHandler
 }
 
 type KerberosTokenHandler func(c *Context, token string) (username string, err error)
@@ -518,6 +552,9 @@ func (b *Kerberos) Do(c *Context) (identity *Identity, err error) {
 		Username: username,
 		AuthName: KerberosAuth,
 		Datetime: time.Now(),
+	}
+	if err = fillContext(b.ContextHandler, c, identity); err != nil {
+		return nil, err
 	}
 
 	return
